@@ -1,0 +1,3 @@
+#!/bin/sh
+uicache -p /Applications/GFN12.app 2>/dev/null || uicache 2>/dev/null || true
+exit 0

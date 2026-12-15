@@ -1,0 +1,35 @@
+name: Build deb
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cai cong cu
+        run: brew install xcodegen ldid dpkg
+
+      - name: Tao project Xcode
+        run: xcodegen generate
+
+      - name: Build (arm64, khong ky)
+        run: |
+          xcodebuild -project GFN12.xcodeproj -scheme GFN12 \
+            -sdk iphoneos -configuration Release \
+            -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=12.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Dong goi deb
+        run: ./scripts/make_deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gfn12-deb
+          path: out/*.deb
