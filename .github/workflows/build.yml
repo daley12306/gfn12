@@ -6,7 +6,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -27,7 +27,7 @@ jobs:
             build
 
       - name: Dong goi deb
-        run: ./scripts/make_deb.sh
+        run: bash scripts/make_deb.sh
 
       - uses: actions/upload-artifact@v4
         with:

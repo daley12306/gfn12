@@ -9,6 +9,7 @@ APP=$(find build -type d -name "GFN12.app" -path "*Release-iphoneos*" | head -1)
 rm -rf pkg && mkdir -p pkg/Applications
 cp -R "$APP" pkg/Applications/GFN12.app
 cp -R packaging/DEBIAN pkg/DEBIAN
+chmod 755 pkg/DEBIAN/postinst pkg/DEBIAN/postrm
 
 # Ky gia bang ldid (jailbreak khong kiem tra chu ky that)
 ldid -Spackaging/entitlements.plist pkg/Applications/GFN12.app/GFN12
