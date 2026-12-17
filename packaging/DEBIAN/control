@@ -1,6 +1,6 @@
 Package: com.daley.gfn12
 Name: GFN12
-Version: 0.2.0
+Version: 0.2.1
 Architecture: iphoneos-arm
 Description: Unofficial GeForce NOW client for iOS 12 (arm64)
 Maintainer: Daley Nguyen

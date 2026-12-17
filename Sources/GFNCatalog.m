@@ -7,6 +7,8 @@ static NSString * const kPublicGraphQL = @"https://public.games.geforce.com/grap
 static NSString * const kServerInfo = @"https://prod.cloudmatchbeta.nvidiagrid.net/v2/serverInfo";
 static NSString * const kDefaultVPC = @"NP-AMS-08";
 static const int kMaxPages = 10;
+static NSString * const kStaticList = @"https://static.nvidiagrid.net/supported-public-game-list/locales/gfnpc-en-US.json";
+static NSString * const kGFNUA = @"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 NVIDIACEFClient/HEAD/7b92719716 GFN-PC/2.0.87.131";
 
 static NSString * const kQuery =
     @"query Catalog($vpcId: String!, $locale: String!, $first: Int!, $after: String!) {"
@@ -17,7 +19,47 @@ static NSString * const kQuery =
 
 @implementation GFNCatalog
 
+// Nguon chinh: file JSON tinh cong khai (giong ung dung OpenNOW chinh). Du phong: GraphQL.
 + (void)fetchGames:(void (^)(NSArray<NSDictionary *> *, NSString *))completion {
+    [GFNHTTP request:@"GET" url:kStaticList
+             headers:@{@"Accept": @"application/json", @"User-Agent": kGFNUA}
+                body:nil timeout:30
+          completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
+        if (!err && st == 200 && [json isKindOfClass:[NSArray class]]) {
+            NSMutableArray *games = [NSMutableArray array];
+            for (NSDictionary *item in json) {
+                if (![item isKindOfClass:[NSDictionary class]]) continue;
+                if (![item[@"status"] isEqual:@"AVAILABLE"]) continue;
+                NSString *title = [item[@"title"] isKindOfClass:[NSString class]] ? [item[@"title"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+                if (!title.length) continue;
+                NSString *srcId = [item[@"id"] isKindOfClass:[NSString class]] ? item[@"id"]
+                                : ([item[@"id"] isKindOfClass:[NSNumber class]] ? [item[@"id"] stringValue] : title);
+                NSString *steamId = nil;
+                NSString *steamUrl = [item[@"steamUrl"] isKindOfClass:[NSString class]] ? item[@"steamUrl"] : nil;
+                NSRange r = [steamUrl rangeOfString:@"/app/"];
+                if (steamUrl && r.location != NSNotFound) {
+                    NSString *tail = [steamUrl substringFromIndex:NSMaxRange(r)];
+                    NSString *num = [tail componentsSeparatedByString:@"/"].firstObject;
+                    if (num.length && [num rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound) steamId = num;
+                }
+                NSString *store = [item[@"store"] isKindOfClass:[NSString class]] && [item[@"store"] length] ? item[@"store"] : @"Unknown";
+                NSString *appId = steamId ?: srcId;
+                NSString *art = steamId ? [NSString stringWithFormat:@"https://cdn.cloudflare.steamstatic.com/steam/apps/%@/library_600x900_2x.jpg", steamId] : @"";
+                [games addObject:@{@"id": srcId, @"title": title, @"store": store, @"variantId": appId, @"art": art}];
+            }
+            [games sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                return [a[@"title"] caseInsensitiveCompare:b[@"title"]];
+            }];
+            GFLog(@"Danh sach tinh: %lu game", (unsigned long)games.count);
+            completion(games, nil);
+            return;
+        }
+        GFLog(@"Danh sach tinh that bai (HTTP %ld %@) - thu GraphQL", (long)st, err.localizedDescription ?: @"");
+        [self fetchGraphQLGames:completion];
+    }];
+}
+
++ (void)fetchGraphQLGames:(void (^)(NSArray<NSDictionary *> *, NSString *))completion {
     [GFNHTTP request:@"GET" url:kServerInfo
              headers:@{@"Accept": @"application/json", @"User-Agent": @"GFN12"}
                 body:nil timeout:10
@@ -39,7 +81,7 @@ static NSString * const kQuery =
                            @"variables": @{@"vpcId": vpc, @"locale": @"en_US", @"first": @1000, @"after": cursor}};
     NSData *data = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     [GFNHTTP request:@"POST" url:kPublicGraphQL
-             headers:@{@"Content-Type": @"application/json", @"Accept": @"application/json", @"User-Agent": @"GFN12"}
+             headers:@{@"Content-Type": @"application/json", @"Accept": @"application/json", @"User-Agent": kGFNUA}
                 body:data timeout:30
           completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
         if (err || st != 200 || ![json isKindOfClass:[NSDictionary class]]) {

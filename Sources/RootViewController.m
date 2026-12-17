@@ -101,7 +101,7 @@
         [weakSelf loginFinished:s error:error];
     };
 
-    GFLog(@"GFN12 0.2.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+    GFLog(@"GFN12 0.2.1 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
     [auth loadSavedSession];
     [self refreshStatus];
     if (auth.session) {
