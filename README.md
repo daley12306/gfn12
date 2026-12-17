@@ -1,13 +1,16 @@
-# GFN12 - moc 0 (khung ung dung)
+# GFN12 - moc 1 (dang nhap + danh sach game)
 
-Client GeForce NOW khong chinh thuc cho iOS 12 (arm64). Day la khung ung dung + quy trinh build, chua co chuc nang GeForce NOW.
+Client GeForce NOW khong chinh thuc cho iOS 12 (arm64), viet lai theo mo ta giao thuc cua du an OpenNOW (MIT).
 
-## Cach build bang GitHub Actions (khong can Mac)
-1. Tao repo moi tren GitHub (public de dung macOS runner mien phi).
-2. Upload toan bo noi dung thu muc nay len repo (giu nguyen cau truc, ke ca thu muc `.github`).
-3. Vao tab **Actions** -> workflow **Build deb** -> doi chay xong (vai phut).
-4. Tai artifact **gfn12-deb**, giai nen duoc file `.deb`.
-5. Chep vao iPad (Filza / SSH) va cai: `dpkg -i com.daley.gfn12_0.1.0_iphoneos-arm.deb` roi `uicache`.
+## Chuc nang hien co
+- Dang nhap bang device code (QR / ma + nut mo trang xac nhan), luu phien trong Documents/session.json
+- Lam moi token, dang xuat (chi xoa token tren may)
+- Tai danh muc game cong khai (khong can dang nhap) + tim kiem
+- Log tren man hinh va trong Documents/gfn12.log
 
-## Kiem tra
-Mo app GFN12, bam "Kiem tra ket noi HTTPS". Gui lai noi dung log (hoac file `Documents/gfn12.log`).
+## Build (khong can Mac)
+Day toan bo noi dung thu muc nay len repo GitHub public, giu nguyen `.github`. Workflow **Build deb** se build va dang file `.deb` len **Releases**.
+Cai: chep deb vao iPad, `dpkg -i <file>.deb` roi `uicache`.
+
+## Chua co (moc 2 tro di)
+Mo phien choi (CloudMatch), signaling, WebRTC video/audio, input.

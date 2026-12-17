@@ -19,5 +19,6 @@ echo "Installed-Size: $SIZE" >> pkg/DEBIAN/control
 
 mkdir -p out
 # -Zgzip: dpkg tren iOS cu khong doc duoc zstd
-dpkg-deb -Zgzip -b pkg out/com.daley.gfn12_0.1.0_iphoneos-arm.deb
+VERSION=$(grep ^Version: packaging/DEBIAN/control | cut -d" " -f2)
+dpkg-deb -Zgzip -b pkg "out/com.daley.gfn12_${VERSION}_iphoneos-arm.deb"
 ls -la out/

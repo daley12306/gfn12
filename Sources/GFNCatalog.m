@@ -1,0 +1,89 @@
+#import "GFNCatalog.h"
+#import "GFNHTTP.h"
+#import "GFLog.h"
+
+// Danh muc cong khai (khong can dang nhap), theo cach OpenNOW/Decky lay danh sach.
+static NSString * const kPublicGraphQL = @"https://public.games.geforce.com/graphql";
+static NSString * const kServerInfo = @"https://prod.cloudmatchbeta.nvidiagrid.net/v2/serverInfo";
+static NSString * const kDefaultVPC = @"NP-AMS-08";
+static const int kMaxPages = 10;
+
+static NSString * const kQuery =
+    @"query Catalog($vpcId: String!, $locale: String!, $first: Int!, $after: String!) {"
+    @" apps(vpcId: $vpcId, language: $locale, first: $first, after: $after) {"
+    @"  pageInfo { hasNextPage endCursor }"
+    @"  items { id title images { GAME_BOX_ART } variants { id appStore storeId } }"
+    @" } }";
+
+@implementation GFNCatalog
+
++ (void)fetchGames:(void (^)(NSArray<NSDictionary *> *, NSString *))completion {
+    [GFNHTTP request:@"GET" url:kServerInfo
+             headers:@{@"Accept": @"application/json", @"User-Agent": @"GFN12"}
+                body:nil timeout:10
+          completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
+        NSString *vpc = kDefaultVPC;
+        if ([json isKindOfClass:[NSDictionary class]]) {
+            id rs = json[@"requestStatus"];
+            id sid = [rs isKindOfClass:[NSDictionary class]] ? rs[@"serverId"] : nil;
+            if ([sid isKindOfClass:[NSString class]] && [sid length]) vpc = sid;
+        }
+        GFLog(@"VPC: %@", vpc);
+        [self fetchPage:vpc cursor:@"" page:0 acc:[NSMutableArray array] completion:completion];
+    }];
+}
+
++ (void)fetchPage:(NSString *)vpc cursor:(NSString *)cursor page:(int)page acc:(NSMutableArray *)acc
+       completion:(void (^)(NSArray<NSDictionary *> *, NSString *))completion {
+    NSDictionary *body = @{@"query": kQuery,
+                           @"variables": @{@"vpcId": vpc, @"locale": @"en_US", @"first": @1000, @"after": cursor}};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+    [GFNHTTP request:@"POST" url:kPublicGraphQL
+             headers:@{@"Content-Type": @"application/json", @"Accept": @"application/json", @"User-Agent": @"GFN12"}
+                body:data timeout:30
+          completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
+        if (err || st != 200 || ![json isKindOfClass:[NSDictionary class]]) {
+            completion(nil, [NSString stringWithFormat:@"Catalog loi: HTTP %ld %@ %@", (long)st,
+                             err.localizedDescription ?: @"", [GFNHTTP snippet:raw max:200]]);
+            return;
+        }
+        NSArray *errors = json[@"errors"];
+        if ([errors isKindOfClass:[NSArray class]] && errors.count) {
+            completion(nil, [NSString stringWithFormat:@"GraphQL loi: %@", errors.firstObject]);
+            return;
+        }
+        NSDictionary *apps = json[@"data"][@"apps"];
+        if (![apps isKindOfClass:[NSDictionary class]]) { completion(nil, @"Catalog: phan hoi khong co 'apps'"); return; }
+        for (NSDictionary *item in apps[@"items"]) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSString *title = [item[@"title"] isKindOfClass:[NSString class]] ? item[@"title"] : nil;
+            NSArray *variants = [item[@"variants"] isKindOfClass:[NSArray class]] ? item[@"variants"] : @[];
+            if (!title.length || !variants.count) continue;
+            NSDictionary *v = variants.firstObject;
+            NSString *art = @"";
+            id images = item[@"images"];
+            if ([images isKindOfClass:[NSDictionary class]] && [images[@"GAME_BOX_ART"] isKindOfClass:[NSString class]]) art = images[@"GAME_BOX_ART"];
+            NSString *clean = [[title stringByReplacingOccurrencesOfString:@"\u2122" withString:@""]
+                               stringByReplacingOccurrencesOfString:@"\u00AE" withString:@""];
+            [acc addObject:@{@"id": [NSString stringWithFormat:@"%@", item[@"id"] ?: @""],
+                             @"title": clean,
+                             @"store": [NSString stringWithFormat:@"%@", v[@"appStore"] ?: @"?"],
+                             @"variantId": [NSString stringWithFormat:@"%@", v[@"id"] ?: @""],
+                             @"art": art}];
+        }
+        NSDictionary *pi = apps[@"pageInfo"];
+        BOOL more = [pi[@"hasNextPage"] boolValue];
+        NSString *next = [pi[@"endCursor"] isKindOfClass:[NSString class]] ? pi[@"endCursor"] : @"";
+        GFLog(@"Trang %d: tong %lu game", page + 1, (unsigned long)acc.count);
+        if (more && next.length && page + 1 < kMaxPages) {
+            [self fetchPage:vpc cursor:next page:page + 1 acc:acc completion:completion];
+        } else {
+            NSArray *sorted = [acc sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                return [a[@"title"] caseInsensitiveCompare:b[@"title"]];
+            }];
+            completion(sorted, nil);
+        }
+    }];
+}
+
+@end

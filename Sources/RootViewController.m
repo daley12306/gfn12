@@ -1,14 +1,38 @@
 #import "RootViewController.h"
 #import "GFLog.h"
+#import "GFNAuth.h"
+#import "GFNCatalog.h"
+#import <CoreImage/CoreImage.h>
 
 @interface RootViewController ()
 @property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *infoLabel;
-@property (nonatomic, strong) UIButton *testButton;
+@property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIButton *loginButton;
+@property (nonatomic, strong) UIButton *openButton;
+@property (nonatomic, strong) UIButton *logoutButton;
+@property (nonatomic, strong) UIButton *catalogButton;
+@property (nonatomic, strong) UIImageView *qrView;
+@property (nonatomic, strong) UILabel *codeLabel;
 @property (nonatomic, strong) UITextView *logView;
+@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, copy) NSArray<NSDictionary *> *allGames;
+@property (nonatomic, copy) NSArray<NSDictionary *> *shownGames;
+@property (nonatomic, copy) NSString *verificationURL;
 @end
 
 @implementation RootViewController
+
+- (UIButton *)makeButton:(NSString *)title action:(SEL)sel {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    b.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+    b.layer.cornerRadius = 8;
+    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:b];
+    return b;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -17,71 +41,224 @@
     self.titleLabel = [[UILabel alloc] init];
     self.titleLabel.text = @"GFN12";
     self.titleLabel.textColor = [UIColor colorWithRed:0.46 green:0.73 blue:0.0 alpha:1];
-    self.titleLabel.font = [UIFont boldSystemFontOfSize:34];
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:30];
     [self.view addSubview:self.titleLabel];
 
-    self.infoLabel = [[UILabel alloc] init];
-    self.infoLabel.textColor = [UIColor lightGrayColor];
-    self.infoLabel.font = [UIFont systemFontOfSize:14];
-    self.infoLabel.numberOfLines = 2;
-    self.infoLabel.text = [NSString stringWithFormat:@"%@ - iOS %@ - Moc 0: khung ung dung + kiem tra ket noi",
-                           UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion];
-    [self.view addSubview:self.infoLabel];
+    self.statusLabel = [[UILabel alloc] init];
+    self.statusLabel.textColor = [UIColor lightGrayColor];
+    self.statusLabel.font = [UIFont systemFontOfSize:14];
+    self.statusLabel.numberOfLines = 3;
+    [self.view addSubview:self.statusLabel];
 
-    self.testButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.testButton setTitle:@"Kiem tra ket noi HTTPS" forState:UIControlStateNormal];
-    self.testButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-    [self.testButton addTarget:self action:@selector(testConnection) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.testButton];
+    self.loginButton = [self makeButton:@"Dang nhap" action:@selector(loginTapped)];
+    self.openButton = [self makeButton:@"Mo trang xac nhan" action:@selector(openTapped)];
+    self.logoutButton = [self makeButton:@"Dang xuat" action:@selector(logoutTapped)];
+    self.catalogButton = [self makeButton:@"Tai danh sach game" action:@selector(catalogTapped)];
+    self.openButton.hidden = YES;
+
+    self.qrView = [[UIImageView alloc] init];
+    self.qrView.backgroundColor = [UIColor whiteColor];
+    self.qrView.contentMode = UIViewContentModeScaleAspectFit;
+    self.qrView.hidden = YES;
+    [self.view addSubview:self.qrView];
+
+    self.codeLabel = [[UILabel alloc] init];
+    self.codeLabel.textColor = [UIColor whiteColor];
+    self.codeLabel.font = [UIFont fontWithName:@"Courier-Bold" size:26];
+    self.codeLabel.textAlignment = NSTextAlignmentCenter;
+    self.codeLabel.hidden = YES;
+    [self.view addSubview:self.codeLabel];
 
     self.logView = [[UITextView alloc] init];
     self.logView.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
     self.logView.textColor = [UIColor colorWithWhite:0.9 alpha:1];
-    self.logView.font = [UIFont fontWithName:@"Courier" size:12];
+    self.logView.font = [UIFont fontWithName:@"Courier" size:11];
     self.logView.editable = NO;
     [self.view addSubview:self.logView];
 
+    self.searchBar = [[UISearchBar alloc] init];
+    self.searchBar.placeholder = @"Tim game";
+    self.searchBar.delegate = self;
+    self.searchBar.barStyle = UIBarStyleBlack;
+    self.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    [self.view addSubview:self.searchBar];
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.tableView.backgroundColor = [UIColor colorWithWhite:0.10 alpha:1];
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.separatorColor = [UIColor colorWithWhite:0.2 alpha:1];
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.view addSubview:self.tableView];
+
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onLog:)
                                                  name:GFLogDidAppendNotification object:nil];
-    GFLog(@"Khoi dong GFN12 tren %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+
+    GFNAuth *auth = [GFNAuth shared];
+    __weak typeof(self) weakSelf = self;
+    auth.onProgress = ^(NSString *msg) { weakSelf.statusLabel.text = msg; };
+    auth.onFinished = ^(GFNSession *s, NSString *error) {
+        [weakSelf loginFinished:s error:error];
+    };
+
+    GFLog(@"GFN12 0.2.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+    [auth loadSavedSession];
+    [self refreshStatus];
+    if (auth.session) {
+        [auth refreshIfNeeded:^(BOOL ok, NSString *err) { if (!ok) GFLog(@"%@", err); }];
+    }
+}
+
+- (void)refreshStatus {
+    GFNSession *s = [GFNAuth shared].session;
+    if (s) {
+        self.statusLabel.text = [NSString stringWithFormat:@"Da dang nhap: %@\n%@",
+                                 s.displayName ?: s.userId, s.email ?: @""];
+    } else {
+        self.statusLabel.text = @"Chua dang nhap";
+    }
+    self.loginButton.enabled = (s == nil);
+    self.logoutButton.enabled = (s != nil);
+    self.loginButton.alpha = self.loginButton.enabled ? 1 : 0.4;
+    self.logoutButton.alpha = self.logoutButton.enabled ? 1 : 0.4;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
-    CGFloat top = 30, m = 20;
-    self.titleLabel.frame = CGRectMake(m, top, w - 2 * m, 44);
-    self.infoLabel.frame = CGRectMake(m, top + 46, w - 2 * m, 40);
-    self.testButton.frame = CGRectMake(m, top + 92, 260, 44);
-    self.logView.frame = CGRectMake(m, top + 144, w - 2 * m, h - top - 144 - m);
+    UIEdgeInsets in = self.view.safeAreaInsets;
+    CGFloat W = self.view.bounds.size.width, H = self.view.bounds.size.height;
+    CGFloat m = 16, top = in.top + 10;
+    CGFloat leftW = MIN(360, W * 0.45);
+    CGFloat x = in.left + m;
+
+    self.titleLabel.frame = CGRectMake(x, top, leftW, 38);
+    self.statusLabel.frame = CGRectMake(x, top + 40, leftW, 52);
+    CGFloat by = top + 98, bw = (leftW - 8) / 2;
+    self.loginButton.frame = CGRectMake(x, by, bw, 40);
+    self.logoutButton.frame = CGRectMake(x + bw + 8, by, bw, 40);
+    self.openButton.frame = CGRectMake(x, by + 48, leftW, 40);
+    self.catalogButton.frame = CGRectMake(x, by + 96, leftW, 40);
+    CGFloat qy = by + 144, qs = MIN(leftW, 200);
+    self.qrView.frame = CGRectMake(x, qy, qs, qs);
+    self.codeLabel.frame = CGRectMake(x, qy + qs + 4, leftW, 34);
+    CGFloat ly = qy + qs + 44;
+    self.logView.frame = CGRectMake(x, ly, leftW, MAX(80, H - in.bottom - m - ly));
+
+    CGFloat rx = x + leftW + m, rw = W - in.right - m - rx;
+    self.searchBar.frame = CGRectMake(rx, top, rw, 44);
+    self.tableView.frame = CGRectMake(rx, top + 46, rw, H - in.bottom - m - top - 46);
 }
 
-- (BOOL)prefersStatusBarHidden { return NO; }
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
 - (void)onLog:(NSNotification *)n {
     self.logView.text = [self.logView.text stringByAppendingString:n.object];
-    NSRange end = NSMakeRange(self.logView.text.length, 0);
-    [self.logView scrollRangeToVisible:end];
+    [self.logView scrollRangeToVisible:NSMakeRange(self.logView.text.length, 0)];
 }
 
-// Kiem tra TLS/HTTPS hoat dong tren iOS 12.5.8 (root cert, ATS).
-// Dung endpoint khong can dang nhap duoc OpenNOW-vita nhac toi (pcs.geforcenow.com/v1/serviceUrls).
-- (void)testConnection {
-    NSURL *url = [NSURL URLWithString:@"https://pcs.geforcenow.com/v1/serviceUrls"];
-    GFLog(@"GET %@", url.absoluteString);
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
-        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-            if (err) {
-                GFLog(@"LOI: %@ (%ld)", err.localizedDescription, (long)err.code);
-                return;
-            }
-            NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
-            NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"(khong phai UTF-8)";
-            if (body.length > 400) body = [body substringToIndex:400];
-            GFLog(@"HTTP %ld, %lu bytes\n%@", (long)code, (unsigned long)data.length, body);
-        }];
-    [task resume];
+#pragma mark - Dang nhap
+
+- (UIImage *)qrImageForString:(NSString *)str {
+    CIFilter *f = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [f setValue:[str dataUsingEncoding:NSISOLatin1StringEncoding] forKey:@"inputMessage"];
+    [f setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage *ci = [f.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(8, 8)];
+    CIContext *ctx = [CIContext contextWithOptions:nil];
+    CGImageRef cg = [ctx createCGImage:ci fromRect:ci.extent];
+    if (!cg) return nil;
+    UIImage *img = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return img;
+}
+
+- (void)loginTapped {
+    self.loginButton.enabled = NO;
+    self.statusLabel.text = @"Dang xin ma dang nhap...";
+    [[GFNAuth shared] startDeviceLogin:^(NSDictionary *info, NSString *error) {
+        if (error) {
+            GFLog(@"%@", error);
+            self.statusLabel.text = @"Khong bat dau duoc dang nhap (xem log)";
+            self.loginButton.enabled = YES;
+            return;
+        }
+        self.verificationURL = info[@"verificationUriComplete"];
+        self.codeLabel.text = info[@"userCode"];
+        self.qrView.image = [self qrImageForString:self.verificationURL];
+        self.qrView.hidden = NO;
+        self.codeLabel.hidden = NO;
+        self.openButton.hidden = NO;
+        self.statusLabel.text = [NSString stringWithFormat:@"Quet QR hoac nhap ma tai %@", info[@"verificationUri"]];
+        GFLog(@"Ma dang nhap: %@ (het han sau %@ giay)", info[@"userCode"], info[@"expiresIn"]);
+    }];
+}
+
+- (void)openTapped {
+    NSURL *url = [NSURL URLWithString:self.verificationURL ?: @""];
+    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+}
+
+- (void)loginFinished:(GFNSession *)s error:(NSString *)error {
+    self.qrView.hidden = YES;
+    self.codeLabel.hidden = YES;
+    self.openButton.hidden = YES;
+    if (error) GFLog(@"Dang nhap loi: %@", error);
+    [self refreshStatus];
+    if (error) self.statusLabel.text = [@"Loi: " stringByAppendingString:error];
+}
+
+- (void)logoutTapped {
+    [[GFNAuth shared] logout];
+    [self refreshStatus];
+}
+
+#pragma mark - Catalog
+
+- (void)catalogTapped {
+    self.catalogButton.enabled = NO;
+    GFLog(@"Dang tai danh sach game...");
+    [GFNCatalog fetchGames:^(NSArray<NSDictionary *> *games, NSString *error) {
+        self.catalogButton.enabled = YES;
+        if (error) { GFLog(@"%@", error); return; }
+        self.allGames = games;
+        GFLog(@"Xong: %lu game", (unsigned long)games.count);
+        [self applyFilter:self.searchBar.text];
+    }];
+}
+
+- (void)applyFilter:(NSString *)q {
+    NSString *t = [q stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!t.length) {
+        self.shownGames = self.allGames;
+    } else {
+        NSPredicate *p = [NSPredicate predicateWithFormat:@"title CONTAINS[cd] %@", t];
+        self.shownGames = [self.allGames filteredArrayUsingPredicate:p];
+    }
+    [self.tableView reloadData];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { [self applyFilter:searchText]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (NSInteger)self.shownGames.count; }
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"g"];
+    if (!c) {
+        c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"g"];
+        c.backgroundColor = [UIColor clearColor];
+        c.textLabel.textColor = [UIColor whiteColor];
+        c.detailTextLabel.textColor = [UIColor grayColor];
+    }
+    NSDictionary *g = self.shownGames[ip.row];
+    c.textLabel.text = g[@"title"];
+    c.detailTextLabel.text = [NSString stringWithFormat:@"%@ - id %@", g[@"store"], g[@"variantId"]];
+    return c;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *g = self.shownGames[ip.row];
+    GFLog(@"Chon: %@ (app %@, variant %@) - choi game o moc 2", g[@"title"], g[@"id"], g[@"variantId"]);
 }
 
 @end
