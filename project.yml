@@ -13,7 +13,7 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: GFN12
-        CFBundleShortVersionString: "0.4.0"
+        CFBundleShortVersionString: "0.4.1"
         CFBundleVersion: "1"
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64]

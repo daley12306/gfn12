@@ -121,7 +121,7 @@
     [sc loadSaved];
     [self updateZoneTitle];
 
-    GFLog(@"GFN12 0.4.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+    GFLog(@"GFN12 0.4.1 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
     [auth loadSavedSession];
     [self refreshStatus];
     if (auth.session) {

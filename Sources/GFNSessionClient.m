@@ -5,8 +5,8 @@
 #import "GFNZones.h"
 
 static NSString * const kLcarsClientId = @"ec7e38d4-03af-4b58-b131-cfb0495903ab";
-static NSString * const kClientVersion = @"2.0.87.131";
-static NSString * const kBrowserUA = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+static NSString * const kClientVersion = @"2.0.88.129";
+static NSString * const kBrowserUA = @"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 NVIDIACEFClient/HEAD/debb5919f6 GFN-PC/2.0.88.129";
 static NSString * const kDefaultBase = @"https://prod.cloudmatchbeta.nvidiagrid.net/";
 
 static NSString *Str(id v) { return [v isKindOfClass:[NSString class]] ? v : nil; }
@@ -26,6 +26,7 @@ static NSString *FirstString(id v) {
     NSInteger _attempt;
     NSString *_base;
     NSString *_appId;
+    NSString *_clientId;   // moi phien native dung mot nv-client-id rieng (UUID), poll/dung phai dung lai
 }
 @property (nonatomic, copy, readwrite) NSString *activeSessionId;
 @end
@@ -48,7 +49,7 @@ static NSString *FirstString(id v) {
         [[NSFileManager defaultManager] removeItemAtPath:[self docPath:@"active_session.json"] error:nil];
         return;
     }
-    NSDictionary *d = @{@"sessionId": self.activeSessionId, @"base": _base ?: kDefaultBase, @"appId": _appId ?: @""};
+    NSDictionary *d = @{@"sessionId": self.activeSessionId, @"base": _base ?: kDefaultBase, @"appId": _appId ?: @"", @"clientId": _clientId ?: @""};
     [[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] writeToFile:[self docPath:@"active_session.json"] atomically:YES];
 }
 
@@ -60,64 +61,70 @@ static NSString *FirstString(id v) {
         self.activeSessionId = d[@"sessionId"];
         _base = Str(d[@"base"]) ?: kDefaultBase;
         _appId = Str(d[@"appId"]);
+        _clientId = Str(d[@"clientId"]).length ? Str(d[@"clientId"]) : nil;
         GFLog(@"Con phien chua dung tu lan truoc: %@", self.activeSessionId);
     }
 }
 
 #pragma mark - Header / body
 
-- (NSDictionary *)headers {
+- (NSDictionary *)headersWithOrigin:(BOOL)origin {
     GFNSession *s = [GFNAuth shared].session;
     NSString *token = [s sessionToken];
-    return @{@"User-Agent": kBrowserUA,
-             @"Authorization": [@"GFNJWT " stringByAppendingString:token ?: @""],
-             @"Content-Type": @"application/json",
-             @"Accept": @"application/json",
-             @"nv-client-id": kLcarsClientId,
-             @"nv-client-streamer": @"WEBRTC",
-             @"nv-client-type": @"BROWSER",
-             @"nv-client-version": kClientVersion,
-             @"nv-browser-type": @"CHROME",
-             @"nv-device-os": @"WINDOWS",
-             @"nv-device-type": @"DESKTOP",
-             @"nv-device-make": @"UNKNOWN",
-             @"nv-device-model": @"UNKNOWN",
-             @"x-device-id": [GFNAuth shared].deviceId,
-             @"x-nv-client-identity": kBrowserUA};
+    NSMutableDictionary *h = [@{@"User-Agent": kBrowserUA,
+                                @"Authorization": [@"GFNJWT " stringByAppendingString:token ?: @""],
+                                @"Content-Type": @"application/json",
+                                @"Accept": @"application/json",
+                                @"nv-browser-type": @"CHROME",
+                                @"nv-client-id": _clientId ?: kLcarsClientId,
+                                @"nv-client-streamer": @"NVIDIA-CLASSIC",
+                                @"nv-client-type": @"NATIVE",
+                                @"nv-client-version": kClientVersion,
+                                @"nv-device-make": @"APPLE",
+                                @"nv-device-model": @"iOS",
+                                @"nv-device-os": @"WINDOWS",
+                                @"nv-device-type": @"DESKTOP",
+                                @"x-device-id": [GFNAuth shared].deviceId} mutableCopy];
+    if (origin) h[@"Origin"] = @"https://play.geforcenow.com";
+    return h;
 }
 
+- (NSDictionary *)headers { return [self headersWithOrigin:NO]; }
+
+// Yeu cau phien dang NVST (native): can streamerVersion 14 + secureRTSPSupported de may chu cap
+// endpoint RTSPS. Chi H.264 SDR 8-bit (iPad mini 3 / A7 khong giai ma cung HEVC).
 - (NSDictionary *)bodyForApp:(NSString *)appId title:(NSString *)title {
     int w = 1280, h = 720, fps = 60;
-    NSArray *meta = @[@{@"key": @"wssignaling", @"value": @"1"},
-                      @{@"key": @"SubSessionId", @"value": [[NSUUID UUID].UUIDString lowercaseString]},
-                      @{@"key": @"surroundAudioInfo", @"value": @"2"},
-                      @{@"key": @"GSStreamerType", @"value": @"WebRTC"}];
-    NSDictionary *features = @{@"reflex": @NO, @"bitDepth": @0, @"cloudGsync": @NO, @"enabledL4S": @NO,
+    NSArray *meta = @[@{@"key": @"SubSessionId", @"value": [[NSUUID UUID] UUIDString]},
+                      @{@"key": @"wssignaling", @"value": @"1"},
+                      @{@"key": @"networkType", @"value": @"Unknown"},
+                      @{@"key": @"ClientImeSupport", @"value": @"0"},
+                      @{@"key": @"clientPhysicalResolution",
+                        @"value": [NSString stringWithFormat:@"{\"horizontalPixels\":%d,\"verticalPixels\":%d}", w, h]},
+                      @{@"key": @"surroundAudioInfo", @"value": @"2"}];
+    NSDictionary *features = @{@"reflex": @NO, @"bitDepth": @0, @"trueHdr": @NO, @"enabledL4S": @NO,
                                @"supportedHidDevices": @0, @"profile": @0, @"fallbackToLogicalResolution": @NO,
                                @"chromaFormat": @0, @"prefilterMode": @0, @"prefilterSharpness": @0,
-                               @"prefilterNoiseReduction": @0, @"hudStreamingMode": @0,
-                               @"dlssOverrides": @{@"srMode": @0, @"srModel": @0, @"srScale": @100,
-                                                   @"rrModel": @0, @"fgMode": @0, @"fgModel": @0},
-                               @"mouseMovementFlags": @0, @"trueHdr": @NO, @"hidDevices": [NSNull null]};
+                               @"prefilterNoiseReduction": @0, @"hudStreamingMode": @0};
     NSDictionary *monitor = @{@"monitorId": @0, @"positionX": @0, @"positionY": @0,
                               @"widthInPixels": @(w), @"heightInPixels": @(h), @"framesPerSecond": @(fps),
                               @"sdrHdrMode": @0, @"displayData": [NSNull null],
-                              @"hdr10PlusGamingData": [NSNull null], @"dpi": @96};
+                              @"hdr10PlusGamingData": [NSNull null], @"dpi": @100};
     NSDictionary *req = @{@"appId": @([appId longLongValue]),
                           @"internalTitle": title ?: [NSNull null],
-                          @"availableSupportedControllers": @[@2], @"preferredController": @2,
+                          @"availableSupportedControllers": @[@2],
                           @"networkTestSessionId": [NSNull null], @"parentSessionId": [NSNull null],
                           @"clientIdentification": @"GFN-PC", @"deviceHashId": [GFNAuth shared].deviceId,
-                          @"clientVersion": @"30.0", @"sdkVersion": @"1.0", @"streamerVersion": @1,
-                          @"clientPlatformName": @"browser",
+                          @"clientVersion": @"30.0", @"sdkVersion": @"2.0", @"streamerVersion": @"14",
+                          @"clientPlatformName": @"windows",
                           @"clientRequestMonitorSettings": @[monitor],
                           @"useOps": @YES, @"audioMode": @2, @"metaData": meta, @"sdrHdrMode": @0,
                           @"clientDisplayHdrCapabilities": [NSNull null], @"surroundAudioInfo": @0,
                           @"remoteControllersBitmap": @1,
                           @"clientTimezoneOffset": @((long long)[[NSTimeZone localTimeZone] secondsFromGMT] * 1000),
-                          @"enhancedStreamMode": @1, @"appLaunchMode": @1, @"secureRTSPSupported": @NO,
-                          @"partnerCustomData": [NSNull null], @"accountLinked": @NO,
-                          @"enablePersistingInGameSettings": @YES, @"userAge": @25,
+                          @"enhancedStreamMode": @0, @"requestedAudioFormat": @0, @"transport": [NSNull null],
+                          @"appLaunchMode": @2, @"secureRTSPSupported": @YES, @"partnerCustomData": @"",
+                          @"accountLinked": @YES, @"enablePersistingInGameSettings": @YES, @"userAge": @26,
                           @"requestedStreamingFeatures": features};
     return @{@"sessionRequestData": req};
 }
@@ -137,6 +144,7 @@ static NSString *FirstString(id v) {
     NSInteger attempt = _attempt;
     [auth refreshIfNeeded:^(BOOL ok, NSString *err) {
         if (!ok) { [self fail:err ?: @"Token het han"]; return; }
+        self->_clientId = [[NSUUID UUID] UUIDString];
         NSString *zoneBase = [GFNZones preferredBaseURL];
         NSString *base = zoneBase ?: auth.session.provider[@"streamingServiceUrl"] ?: kDefaultBase;
         if (zoneBase) GFLog(@"Dung may chu da chon: %@", [GFNZones preferredZoneId]);
@@ -146,7 +154,7 @@ static NSString *FirstString(id v) {
         NSString *url = [base stringByAppendingString:@"v2/session?keyboardLayout=en-US&languageCode=en_US"];
         NSData *body = [NSJSONSerialization dataWithJSONObject:[self bodyForApp:appId title:title] options:0 error:nil];
         GFLog(@"POST %@v2/session (app %@)", base, appId);
-        [GFNHTTP request:@"POST" url:url headers:[self headers] body:body timeout:30
+        [GFNHTTP request:@"POST" url:url headers:[self headersWithOrigin:YES] body:body timeout:30
               completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *error) {
             if (attempt != self->_attempt) return;
             if (error) { [self fail:[NSString stringWithFormat:@"Loi mang: %@", error.localizedDescription]]; return; }
@@ -220,6 +228,34 @@ static NSString *FirstString(id v) {
     return nil;
 }
 
+// Endpoint RTSPS (dieu khien NVST): muc co tag tren cong 322 truoc, roi muc khong tag cong 322, roi cong khac.
+- (NSArray<NSString *> *)rtspsEndpointsFromConnections:(NSArray *)conns fallbackHost:(NSString *)fallbackHost {
+    NSMutableArray *preferred = [NSMutableArray array], *untagged = [NSMutableArray array], *other = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *c in conns) {
+        if (![c isKindOfClass:[NSDictionary class]]) continue;
+        NSString *res = Str(c[@"resourcePath"]) ?: @"";
+        NSString *low = res.lowercaseString;
+        if ([low hasPrefix:@"rtsps://"] || [low hasPrefix:@"rtsp://"]) {
+            if (![seen containsObject:res]) { [seen addObject:res]; [preferred addObject:res]; }
+            continue;
+        }
+        BOOL tagged = Int(c[@"usage"]) == 16 || Int(c[@"appLevelProtocol"]) == 6;
+        long long port = Int(c[@"port"]);
+        if (!(tagged || port == 322) || port <= 0) continue;
+        NSString *ip = FirstString(c[@"ip"]);
+        NSString *host = [ip isEqualToString:@"0.0.0.0"] ? fallbackHost : (ip.length ? ip : fallbackHost);
+        if (!host.length) continue;
+        NSString *ep = [NSString stringWithFormat:@"rtsps://%@:%lld", host, port];
+        if ([seen containsObject:ep]) continue;
+        [seen addObject:ep];
+        if (tagged && port == 322) [preferred addObject:ep];
+        else if (tagged) [other addObject:ep];
+        else [untagged addObject:ep];
+    }
+    return [[preferred arrayByAddingObjectsFromArray:untagged] arrayByAddingObjectsFromArray:other];
+}
+
 - (void)handlePayload:(NSDictionary *)p attempt:(NSInteger)attempt {
     NSDictionary *sess = [p[@"session"] isKindOfClass:[NSDictionary class]] ? p[@"session"] : @{};
     // Luu ban day du de debug (co the chua thong tin nhay cam - dung gui cong khai)
@@ -238,18 +274,20 @@ static NSString *FirstString(id v) {
     NSArray *conns = [sess[@"connectionInfo"] isKindOfClass:[NSArray class]] ? sess[@"connectionInfo"] : @[];
     NSString *sigUrl = [self signalingURLFromConnections:conns];
     NSArray *ice = sess[@"iceServerConfiguration"][@"iceServers"];
+    NSArray<NSString *> *rtsps = [self rtspsEndpointsFromConnections:conns fallbackHost:FirstString(sess[@"sessionControlInfo"][@"ip"])];
     NSString *ctrl = [self controlBaseFromSession:sess];
     if (ctrl) _base = ctrl;
 
     NSDictionary *info = @{@"phase": phase, @"status": @(status), @"queuePosition": @(queue),
                            @"signalingUrl": sigUrl ?: @"", @"serverIp": FirstString(sess[@"sessionControlInfo"][@"ip"]) ?: @"",
                            @"iceServerCount": @([ice isKindOfClass:[NSArray class]] ? ice.count : 0),
-                           @"connectionCount": @(conns.count)};
+                           @"connectionCount": @(conns.count), @"rtspsEndpoints": rtsps};
     GFLog(@"Phien: status=%lld (%@) hang cho=%lld signaling=%@", status, phase, queue, sigUrl ?: @"(chua co)");
     if (self.onUpdate) self.onUpdate(info);
 
     if (status == 2 || status == 3) {
-        GFLog(@"Phien da san sang. Tom tat ket noi:");
+        GFLog(@"Phien da san sang. RTSPS endpoints (%lu): %@", (unsigned long)rtsps.count, rtsps.count ? [rtsps componentsJoinedByString:@", "] : @"(khong co - may chu chua cap che do native)");
+        GFLog(@"Tom tat ket noi:");
         for (NSDictionary *c in conns) {
             if (![c isKindOfClass:[NSDictionary class]]) continue;
             GFLog(@"  usage=%@ proto=%@ port=%@ ip=%@ path=%@", c[@"usage"], c[@"appLevelProtocol"], c[@"port"],
