@@ -2,6 +2,7 @@
 #import "GFLog.h"
 #import "GFNAuth.h"
 #import "GFNCatalog.h"
+#import "GFNSessionClient.h"
 #import <CoreImage/CoreImage.h>
 
 @interface RootViewController ()
@@ -11,6 +12,7 @@
 @property (nonatomic, strong) UIButton *openButton;
 @property (nonatomic, strong) UIButton *logoutButton;
 @property (nonatomic, strong) UIButton *catalogButton;
+@property (nonatomic, strong) UIButton *stopButton;
 @property (nonatomic, strong) UIImageView *qrView;
 @property (nonatomic, strong) UILabel *codeLabel;
 @property (nonatomic, strong) UITextView *logView;
@@ -54,6 +56,7 @@
     self.openButton = [self makeButton:@"Mo trang xac nhan" action:@selector(openTapped)];
     self.logoutButton = [self makeButton:@"Dang xuat" action:@selector(logoutTapped)];
     self.catalogButton = [self makeButton:@"Tai danh sach game" action:@selector(catalogTapped)];
+    self.stopButton = [self makeButton:@"Dung phien choi" action:@selector(stopTapped)];
     self.openButton.hidden = YES;
 
     self.qrView = [[UIImageView alloc] init];
@@ -101,7 +104,17 @@
         [weakSelf loginFinished:s error:error];
     };
 
-    GFLog(@"GFN12 0.2.1 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+    GFNSessionClient *sc = [GFNSessionClient shared];
+    sc.onUpdate = ^(NSDictionary *info) {
+        NSString *phase = info[@"phase"];
+        if ([info[@"queuePosition"] longLongValue] > 0)
+            weakSelf.statusLabel.text = [NSString stringWithFormat:@"Dang xep hang: vi tri %@", info[@"queuePosition"]];
+        else weakSelf.statusLabel.text = [NSString stringWithFormat:@"Phien: %@", phase];
+    };
+    sc.onFailed = ^(NSString *err) { weakSelf.statusLabel.text = [@"Loi phien: " stringByAppendingString:err]; };
+    [sc loadSaved];
+
+    GFLog(@"GFN12 0.3.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
     [auth loadSavedSession];
     [self refreshStatus];
     if (auth.session) {
@@ -138,7 +151,8 @@
     self.logoutButton.frame = CGRectMake(x + bw + 8, by, bw, 40);
     self.openButton.frame = CGRectMake(x, by + 48, leftW, 40);
     self.catalogButton.frame = CGRectMake(x, by + 96, leftW, 40);
-    CGFloat qy = by + 144, qs = MIN(leftW, 200);
+    self.stopButton.frame = CGRectMake(x, by + 144, leftW, 40);
+    CGFloat qy = by + 192, qs = MIN(leftW, 200);
     self.qrView.frame = CGRectMake(x, qy, qs, qs);
     self.codeLabel.frame = CGRectMake(x, qy + qs + 4, leftW, 34);
     CGFloat ly = qy + qs + 44;
@@ -258,7 +272,26 @@
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSDictionary *g = self.shownGames[ip.row];
-    GFLog(@"Chon: %@ (app %@, variant %@) - choi game o moc 2", g[@"title"], g[@"id"], g[@"variantId"]);
+    NSString *appId = g[@"variantId"];
+    BOOL numeric = appId.length && [appId rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound;
+    if (!numeric) { GFLog(@"%@ khong co app id so, bo qua", g[@"title"]); return; }
+    if (![GFNAuth shared].session) { GFLog(@"Hay dang nhap truoc"); return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:g[@"title"]
+        message:@"Mo phien choi that tren tai khoan cua ban? Phien se xep hang / tinh gio choi. Nho bam 'Dung phien choi' khi xong. (Moc 2a: chua hien hinh)"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huy" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Mo phien" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        self.statusLabel.text = @"Dang mo phien...";
+        [[GFNSessionClient shared] startWithAppId:appId title:g[@"title"]];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)stopTapped {
+    [[GFNSessionClient shared] stop:^(NSString *err) {
+        self.statusLabel.text = err ?: @"Da dung phien";
+        if (err) GFLog(@"%@", err);
+    }];
 }
 
 @end
