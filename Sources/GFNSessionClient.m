@@ -2,6 +2,7 @@
 #import "GFNAuth.h"
 #import "GFNHTTP.h"
 #import "GFLog.h"
+#import "GFNZones.h"
 
 static NSString * const kLcarsClientId = @"ec7e38d4-03af-4b58-b131-cfb0495903ab";
 static NSString * const kClientVersion = @"2.0.87.131";
@@ -67,7 +68,7 @@ static NSString *FirstString(id v) {
 
 - (NSDictionary *)headers {
     GFNSession *s = [GFNAuth shared].session;
-    NSString *token = s.idToken ?: s.accessToken;
+    NSString *token = [s sessionToken];
     return @{@"User-Agent": kBrowserUA,
              @"Authorization": [@"GFNJWT " stringByAppendingString:token ?: @""],
              @"Content-Type": @"application/json",
@@ -136,7 +137,9 @@ static NSString *FirstString(id v) {
     NSInteger attempt = _attempt;
     [auth refreshIfNeeded:^(BOOL ok, NSString *err) {
         if (!ok) { [self fail:err ?: @"Token het han"]; return; }
-        NSString *base = auth.session.provider[@"streamingServiceUrl"] ?: kDefaultBase;
+        NSString *zoneBase = [GFNZones preferredBaseURL];
+        NSString *base = zoneBase ?: auth.session.provider[@"streamingServiceUrl"] ?: kDefaultBase;
+        if (zoneBase) GFLog(@"Dung may chu da chon: %@", [GFNZones preferredZoneId]);
         if (![base hasSuffix:@"/"]) base = [base stringByAppendingString:@"/"];
         self->_base = base;
         self->_appId = appId;
@@ -152,9 +155,12 @@ static NSString *FirstString(id v) {
             NSDictionary *sess = [p[@"session"] isKindOfClass:[NSDictionary class]] ? p[@"session"] : nil;
             NSString *sid = Str(sess[@"sessionId"]);
             if (st < 200 || st >= 300 || !sid.length || Int(rs[@"statusCode"]) != 1) {
-                [self fail:[NSString stringWithFormat:@"Tao phien that bai: HTTP %ld, statusCode %lld, %@ (unifiedErrorCode %@)",
-                            (long)st, Int(rs[@"statusCode"]), Str(rs[@"statusDescription"]) ?: [GFNHTTP snippet:raw max:200],
-                            rs[@"unifiedErrorCode"] ?: @"-"]];
+                NSString *desc = Str(rs[@"statusDescription"]) ?: [GFNHTTP snippet:raw max:200];
+                NSString *hint = [desc hasPrefix:@"ENTITLEMENT"]
+                    ? @"\nCo the tai khoan chua so huu/lien ket game nay hoac goi dich vu khong du quyen - thu game mien phi."
+                    : @"";
+                [self fail:[NSString stringWithFormat:@"Tao phien that bai: HTTP %ld, statusCode %lld, %@ (unifiedErrorCode %@)%@",
+                            (long)st, Int(rs[@"statusCode"]), desc, rs[@"unifiedErrorCode"] ?: @"-", hint]];
                 return;
             }
             self.activeSessionId = sid;

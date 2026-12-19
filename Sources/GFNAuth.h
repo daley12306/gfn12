@@ -5,11 +5,14 @@
 @property (nonatomic, copy) NSString *refreshToken;
 @property (nonatomic, copy) NSString *idToken;
 @property (nonatomic, copy) NSString *clientToken;
-@property (nonatomic, assign) NSTimeInterval expiresAt;       // unix seconds
+@property (nonatomic, assign) NSTimeInterval expiresAt;       // unix seconds (access token)
+@property (nonatomic, assign) NSTimeInterval idTokenExpiresAt;
+@property (nonatomic, assign) NSTimeInterval clientTokenExpiresAt;
 @property (nonatomic, copy) NSDictionary *provider;           // idpId, code, displayName, streamingServiceUrl
 @property (nonatomic, copy) NSString *userId;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, copy) NSString *email;
+- (NSString *)sessionToken;   // id_token neu con han, nguoc lai access_token
 - (NSDictionary *)toDictionary;
 + (instancetype)fromDictionary:(NSDictionary *)d;
 @end

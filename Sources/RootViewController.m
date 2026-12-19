@@ -3,6 +3,8 @@
 #import "GFNAuth.h"
 #import "GFNCatalog.h"
 #import "GFNSessionClient.h"
+#import "GFNZones.h"
+#import "ZonePickerViewController.h"
 #import <CoreImage/CoreImage.h>
 
 @interface RootViewController ()
@@ -13,6 +15,8 @@
 @property (nonatomic, strong) UIButton *logoutButton;
 @property (nonatomic, strong) UIButton *catalogButton;
 @property (nonatomic, strong) UIButton *stopButton;
+@property (nonatomic, strong) UIButton *libraryButton;
+@property (nonatomic, strong) UIButton *zoneButton;
 @property (nonatomic, strong) UIImageView *qrView;
 @property (nonatomic, strong) UILabel *codeLabel;
 @property (nonatomic, strong) UITextView *logView;
@@ -55,8 +59,10 @@
     self.loginButton = [self makeButton:@"Dang nhap" action:@selector(loginTapped)];
     self.openButton = [self makeButton:@"Mo trang xac nhan" action:@selector(openTapped)];
     self.logoutButton = [self makeButton:@"Dang xuat" action:@selector(logoutTapped)];
-    self.catalogButton = [self makeButton:@"Tai danh sach game" action:@selector(catalogTapped)];
+    self.catalogButton = [self makeButton:@"Danh sach cong khai" action:@selector(catalogTapped)];
     self.stopButton = [self makeButton:@"Dung phien choi" action:@selector(stopTapped)];
+    self.libraryButton = [self makeButton:@"Thu vien cua toi" action:@selector(libraryTapped)];
+    self.zoneButton = [self makeButton:@"May chu: tu dong" action:@selector(zoneTapped)];
     self.openButton.hidden = YES;
 
     self.qrView = [[UIImageView alloc] init];
@@ -113,8 +119,9 @@
     };
     sc.onFailed = ^(NSString *err) { weakSelf.statusLabel.text = [@"Loi phien: " stringByAppendingString:err]; };
     [sc loadSaved];
+    [self updateZoneTitle];
 
-    GFLog(@"GFN12 0.3.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
+    GFLog(@"GFN12 0.4.0 - %@ iOS %@", UIDevice.currentDevice.model, UIDevice.currentDevice.systemVersion);
     [auth loadSavedSession];
     [self refreshStatus];
     if (auth.session) {
@@ -149,10 +156,13 @@
     CGFloat by = top + 98, bw = (leftW - 8) / 2;
     self.loginButton.frame = CGRectMake(x, by, bw, 40);
     self.logoutButton.frame = CGRectMake(x + bw + 8, by, bw, 40);
-    self.openButton.frame = CGRectMake(x, by + 48, leftW, 40);
-    self.catalogButton.frame = CGRectMake(x, by + 96, leftW, 40);
-    self.stopButton.frame = CGRectMake(x, by + 144, leftW, 40);
-    CGFloat qy = by + 192, qs = MIN(leftW, 200);
+    CGFloat r1 = by + 46, r2 = by + 92, r3 = by + 138;
+    self.catalogButton.frame = CGRectMake(x, r1, bw, 40);
+    self.libraryButton.frame = CGRectMake(x + bw + 8, r1, bw, 40);
+    self.zoneButton.frame = CGRectMake(x, r2, bw, 40);
+    self.stopButton.frame = CGRectMake(x + bw + 8, r2, bw, 40);
+    self.openButton.frame = CGRectMake(x, r3, leftW, 40);
+    CGFloat qy = by + 184, qs = MIN(leftW, 200);
     self.qrView.frame = CGRectMake(x, qy, qs, qs);
     self.codeLabel.frame = CGRectMake(x, qy + qs + 4, leftW, 34);
     CGFloat ly = qy + qs + 44;
@@ -293,5 +303,38 @@
         if (err) GFLog(@"%@", err);
     }];
 }
+
+#pragma mark - Thu vien va may chu
+
+- (void)updateZoneTitle {
+    NSString *z = [GFNZones preferredZoneId];
+    [self.zoneButton setTitle:z ? [@"May chu: " stringByAppendingString:z] : @"May chu: tu dong" forState:UIControlStateNormal];
+}
+
+- (void)libraryTapped {
+    if (![GFNAuth shared].session) { GFLog(@"Hay dang nhap truoc"); return; }
+    self.libraryButton.enabled = NO;
+    GFLog(@"Dang tai thu vien cua ban...");
+    [GFNCatalog fetchLibrary:^(NSArray<NSDictionary *> *games, NSString *error) {
+        self.libraryButton.enabled = YES;
+        if (error) { GFLog(@"%@", error); return; }
+        self.allGames = games;
+        GFLog(@"Thu vien: %lu game (ID mo phien = variant da so huu)", (unsigned long)games.count);
+        [self applyFilter:self.searchBar.text];
+    }];
+}
+
+- (void)zoneTapped {
+    ZonePickerViewController *vc = [[ZonePickerViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    vc.onPick = ^(NSString *zoneId) {
+        [GFNZones setPreferredZoneId:zoneId];
+        [weakSelf updateZoneTitle];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 
 @end

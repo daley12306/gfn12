@@ -32,7 +32,25 @@ static NSDictionary *JWTClaims(NSString *jwt) {
 static NSString *Str(id v) { return [v isKindOfClass:[NSString class]] ? v : nil; }
 static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleValue] : 0; }
 
+static NSTimeInterval IdTokenExpiry(GFNSession *s) {
+    if (!s.idToken.length) return 0;
+    if (s.idTokenExpiresAt > 0) return s.idTokenExpiresAt;
+    NSDictionary *c = JWTClaims(s.idToken);
+    return [c[@"exp"] isKindOfClass:[NSNumber class]] ? [c[@"exp"] doubleValue] : 0;
+}
+
+// Han dung cua token dung cho phien choi (id_token neu co, nguoc lai access_token)
+static NSTimeInterval SessionExpiry(GFNSession *s) {
+    NSTimeInterval e = IdTokenExpiry(s);
+    return e > 0 ? e : s.expiresAt;
+}
+
 @implementation GFNSession
+- (NSString *)sessionToken {
+    NSTimeInterval e = IdTokenExpiry(self);
+    if (self.idToken.length && (e == 0 || e > Now())) return self.idToken;
+    return self.accessToken;
+}
 - (NSDictionary *)toDictionary {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     if (self.accessToken) d[@"accessToken"] = self.accessToken;
@@ -40,6 +58,8 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
     if (self.idToken) d[@"idToken"] = self.idToken;
     if (self.clientToken) d[@"clientToken"] = self.clientToken;
     d[@"expiresAt"] = @(self.expiresAt);
+    d[@"idTokenExpiresAt"] = @(self.idTokenExpiresAt);
+    d[@"clientTokenExpiresAt"] = @(self.clientTokenExpiresAt);
     if (self.provider) d[@"provider"] = self.provider;
     if (self.userId) d[@"userId"] = self.userId;
     if (self.displayName) d[@"displayName"] = self.displayName;
@@ -54,6 +74,8 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
     s.idToken = Str(d[@"idToken"]);
     s.clientToken = Str(d[@"clientToken"]);
     s.expiresAt = Num(d[@"expiresAt"]);
+    s.idTokenExpiresAt = Num(d[@"idTokenExpiresAt"]);
+    s.clientTokenExpiresAt = Num(d[@"clientTokenExpiresAt"]);
     s.provider = [d[@"provider"] isKindOfClass:[NSDictionary class]] ? d[@"provider"] : nil;
     s.userId = Str(d[@"userId"]);
     s.displayName = Str(d[@"displayName"]);
@@ -113,6 +135,9 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
     if (s) {
         self.session = s;
         GFLog(@"Da khoi phuc phien dang nhap: %@", s.displayName ?: s.userId);
+        GFLog(@"Han token: access %.0f phut, id_token %.0f phut, client_token %.0f phut, refresh_token: %@",
+              (s.expiresAt - Now()) / 60, (IdTokenExpiry(s) - Now()) / 60, (s.clientTokenExpiresAt - Now()) / 60,
+              s.refreshToken.length ? @"co" : @"khong co");
     }
 }
 
@@ -271,6 +296,7 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
     s.clientToken = Str(p[@"client_token"]);
     double life = Num(p[@"expires_in"]);
     s.expiresAt = life > 0 ? Now() + life : 0;
+    s.idTokenExpiresAt = IdTokenExpiry(s);
     s.provider = _pendingProvider;
 
     // client_token (best-effort, giong OpenNOW)
@@ -285,6 +311,8 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
         if (attempt != self->_attempt) return;
         if (st == 200 && [json isKindOfClass:[NSDictionary class]] && Str(json[@"client_token"])) {
             s.clientToken = Str(json[@"client_token"]);
+            double cl = Num(json[@"expires_in"]);
+            s.clientTokenExpiresAt = cl > 0 ? Now() + cl : 0;
         } else {
             GFLog(@"client_token: bo qua (HTTP %ld)", (long)st);
         }
@@ -332,33 +360,104 @@ static double Num(id v) { return [v isKindOfClass:[NSNumber class]] ? [v doubleV
 
 #pragma mark - Lam moi token
 
-- (void)refreshIfNeeded:(void (^)(BOOL, NSString *))done {
-    GFNSession *s = self.session;
-    if (!s) { done(NO, @"Chua dang nhap"); return; }
-    if (s.expiresAt == 0 || s.expiresAt - Now() > 600) { done(YES, nil); return; }
-    if (!s.refreshToken) { done(NO, @"Het han va khong co refresh token"); return; }
-    NSDictionary *form = @{@"grant_type": @"refresh_token", @"refresh_token": s.refreshToken, @"client_id": kClientId};
-    [GFNHTTP request:@"POST" url:kTokenURL
+- (NSDictionary *)refreshHeaders {
+    return @{@"Accept": @"application/json, text/plain, */*",
+             @"Content-Type": @"application/x-www-form-urlencoded; charset=UTF-8",
+             @"Origin": @"https://play.geforcenow.com",
+             @"Referer": @"https://play.geforcenow.com/",
+             @"User-Agent": kUA};
+}
+
+- (void)tokenRequest:(NSDictionary *)form label:(NSString *)label
+          completion:(void (^)(NSDictionary *payload, NSString *error))cb {
+    [GFNHTTP request:@"POST" url:kTokenURL headers:[self refreshHeaders]
+                body:[[GFNHTTP formEncode:form] dataUsingEncoding:NSUTF8StringEncoding] timeout:10
+          completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
+        if (!err && st == 200 && [json isKindOfClass:[NSDictionary class]] && Str(json[@"access_token"])) {
+            cb(json, nil);
+        } else {
+            cb(nil, [NSString stringWithFormat:@"%@: HTTP %ld %@%@", label, (long)st,
+                     err.localizedDescription ?: @"", [GFNHTTP snippet:raw max:160]]);
+        }
+    }];
+}
+
+- (void)applyRefresh:(NSDictionary *)p to:(GFNSession *)s {
+    s.accessToken = Str(p[@"access_token"]);
+    if (Str(p[@"refresh_token"])) s.refreshToken = Str(p[@"refresh_token"]);
+    if (Str(p[@"id_token"])) { s.idToken = Str(p[@"id_token"]); s.idTokenExpiresAt = 0; s.idTokenExpiresAt = IdTokenExpiry(s); }
+    if (Str(p[@"client_token"])) s.clientToken = Str(p[@"client_token"]);
+    double life = Num(p[@"expires_in"]);
+    s.expiresAt = life > 0 ? Now() + life : 0;
+}
+
+// Lay client_token moi khi access token con han (de lan sau con lam moi duoc)
+- (void)ensureClientToken:(GFNSession *)s done:(void (^)(void))done {
+    if (!s.accessToken.length || (s.expiresAt > 0 && s.expiresAt <= Now())) { done(); return; }
+    if (s.clientToken.length && s.clientTokenExpiresAt > Now() + 300) { done(); return; }
+    [GFNHTTP request:@"GET" url:kClientTokenURL
              headers:@{@"Accept": @"application/json, text/plain, */*",
-                       @"Content-Type": @"application/x-www-form-urlencoded; charset=UTF-8",
+                       @"Authorization": [@"Bearer " stringByAppendingString:s.accessToken],
                        @"Origin": @"https://play.geforcenow.com",
                        @"Referer": @"https://play.geforcenow.com/",
                        @"User-Agent": kUA}
-                body:[[GFNHTTP formEncode:form] dataUsingEncoding:NSUTF8StringEncoding] timeout:10
+                body:nil timeout:10
           completion:^(NSInteger st, NSDictionary *h, id json, NSData *raw, NSError *err) {
-        if (st == 200 && [json isKindOfClass:[NSDictionary class]] && Str(json[@"access_token"])) {
-            s.accessToken = Str(json[@"access_token"]);
-            if (Str(json[@"refresh_token"])) s.refreshToken = Str(json[@"refresh_token"]);
-            if (Str(json[@"id_token"])) s.idToken = Str(json[@"id_token"]);
-            double life = Num(json[@"expires_in"]);
-            s.expiresAt = life > 0 ? Now() + life : 0;
+        if (st == 200 && [json isKindOfClass:[NSDictionary class]] && Str(json[@"client_token"])) {
+            s.clientToken = Str(json[@"client_token"]);
+            double cl = Num(json[@"expires_in"]);
+            s.clientTokenExpiresAt = cl > 0 ? Now() + cl : 0;
             [self saveSession];
-            GFLog(@"Da lam moi token");
-            done(YES, nil);
+            GFLog(@"Da lay client_token moi (han %.0f phut)", (s.clientTokenExpiresAt - Now()) / 60);
         } else {
-            done(NO, [NSString stringWithFormat:@"Lam moi token that bai: HTTP %ld %@", (long)st, [GFNHTTP snippet:raw max:160]]);
+            GFLog(@"Khong lay duoc client_token moi: HTTP %ld", (long)st);
         }
+        done();
     }];
+}
+
+- (void)refreshIfNeeded:(void (^)(BOOL, NSString *))done {
+    GFNSession *s = self.session;
+    if (!s) { done(NO, @"Chua dang nhap"); return; }
+    NSTimeInterval exp = SessionExpiry(s);
+    if (exp == 0 || exp - Now() > 600) {
+        [self ensureClientToken:s done:^{ done(YES, nil); }];
+        return;
+    }
+    GFLog(@"Token sap het han (con %.0f giay), dang lam moi...", exp - Now());
+    NSMutableArray *errors = [NSMutableArray array];
+
+    void (^finish)(NSDictionary *) = ^(NSDictionary *payload) {
+        [self applyRefresh:payload to:s];
+        [self saveSession];
+        GFLog(@"Da lam moi token (id_token %@)", Str(payload[@"id_token"]) ? @"moi" : @"giu nguyen");
+        [self ensureClientToken:s done:^{ done(YES, nil); }];
+    };
+    void (^tryRefreshToken)(void) = ^{
+        if (!s.refreshToken.length) {
+            done(NO, errors.count ? [errors componentsJoinedByString:@" | "] : @"Het han va khong co co che lam moi - hay dang nhap lai");
+            return;
+        }
+        [self tokenRequest:@{@"grant_type": @"refresh_token", @"refresh_token": s.refreshToken, @"client_id": kClientId}
+                     label:@"refresh_token" completion:^(NSDictionary *payload, NSString *error) {
+            if (payload) { finish(payload); return; }
+            [errors addObject:error];
+            done(NO, [errors componentsJoinedByString:@" | "]);
+        }];
+    };
+
+    if (s.clientToken.length && s.clientTokenExpiresAt > Now() && s.userId.length) {
+        [self tokenRequest:@{@"grant_type": @"urn:ietf:params:oauth:grant-type:client_token",
+                             @"client_token": s.clientToken, @"client_id": kClientId, @"sub": s.userId}
+                     label:@"client_token" completion:^(NSDictionary *payload, NSString *error) {
+            if (payload) { finish(payload); return; }
+            [errors addObject:error];
+            tryRefreshToken();
+        }];
+    } else {
+        [errors addObject:@"khong co client_token con han"];
+        tryRefreshToken();
+    }
 }
 
 @end
